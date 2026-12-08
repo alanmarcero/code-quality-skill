@@ -9,7 +9,7 @@ Review a branch, a PR, or a full repo (`--repo`) with code style gates, reuse ch
 
 ## Constraints
 
-- **Report by default.** Edit files or commit only when the user asks for fixes. `--repo` counts as that request. Do NOT push; the user pushes.
+- **Report by default.** Edit files or commit only when the user asks for fixes. `--repo` counts as that request.
 - **Touch only files in the branch's changes.** Do not refactor unrelated code.
 - **Prefer smaller diffs.** Do not clean up code next to the changes.
 - **If all changes are clean, say so.** Do not invent work.
@@ -56,7 +56,7 @@ EXAMPLES:
 
 ## Parse Arguments
 
-1. For a GitHub PR URL, extract the owner/repo and PR number. Get the branch with `gh pr view <number> --json headRefName`.
+1. For a GitHub PR URL, extract the owner/repo and PR number. Get the branch and its base branch with `gh pr view <number> --json headRefName,baseRefName`.
 2. For a branch name, use it directly.
 3. For a repo path, `cd` to it. Otherwise use the current directory.
 4. For `--repo`, run Full Repo Refactor mode.
@@ -72,17 +72,19 @@ EXAMPLES:
 ## Step 1: Checkout and Identify Changes
 
 ```bash
-git fetch origin -- "<branch>"
+git fetch origin -- "<branch>" "<base>"
 git checkout "<branch>" --
 git pull --ff-only origin "<branch>"
-git diff main...HEAD --name-only
+git diff origin/<base>...HEAD --name-only
 ```
+
+`<base>` is the PR's base branch, or the repo's default branch when there is no PR (`gh repo view --json defaultBranchRef --jq .defaultBranchRef.name`). Do not assume `main`.
 
 Read all changed files. Skip non-code files (.changeset, .gitignore, README, etc.).
 
 ## Step 2: Dispatch Quality Gates
 
-These rules apply to ALL repos. Scan `git diff main...HEAD` for violations in **new code only**. Violations on untouched lines are out of scope.
+These rules apply to ALL repos. Scan `git diff origin/<base>...HEAD` for violations in **new code only**. Violations on untouched lines are out of scope.
 
 ### Code Style Gates
 
@@ -196,28 +198,28 @@ Run these searches against changed files only:
 
 ```bash
 # Get list of changed files
-git diff main...HEAD --name-only | grep -v '.changeset\|.gitignore'
+git diff origin/<base>...HEAD --name-only | grep -v '.changeset\|.gitignore'
 
 # Check for violations in the actual diff (new lines only)
-git diff main...HEAD | grep '^+' | grep '\bfor\s*('  # for loops
-git diff main...HEAD | grep '^+' | grep '\belse\b'   # else branches
-git diff main...HEAD | grep '^+' | grep '\blet\b'    # let declarations
-git diff main...HEAD | grep '^+' | grep 'Object\.entries('  # Object.entries
+git diff origin/<base>...HEAD | grep '^+' | grep '\bfor\s*('  # for loops
+git diff origin/<base>...HEAD | grep '^+' | grep '\belse\b'   # else branches
+git diff origin/<base>...HEAD | grep '^+' | grep '\blet\b'    # let declarations
+git diff origin/<base>...HEAD | grep '^+' | grep 'Object\.entries('  # Object.entries
 
 # Iterator calls, for the two checks below. `?.map(` is excluded because `?` must be followed by a space.
 ITER='\.(map|filter|find|findIndex|findLast|some|every|forEach|flatMap|reduce)\('
 # Iterators inside a ternary: on the same line as `? `, or on a `?`/`:` branch line.
-git diff main...HEAD | grep '^+' | grep -E "(^\+\s*[?:] |[^?]\? ).*$ITER"
+git diff origin/<base>...HEAD | grep '^+' | grep -E "(^\+\s*[?:] |[^?]\? ).*$ITER"
 # Function calls inside a ternary: same shape as above, any call. Expect some false positives from `?.` chains; read each hit.
-git diff main...HEAD | grep '^+' | grep -E "(^\+\s*[?:] |[^?]\? ).*[A-Za-z_][A-Za-z0-9_]*\("
+git diff origin/<base>...HEAD | grep '^+' | grep -E "(^\+\s*[?:] |[^?]\? ).*[A-Za-z_][A-Za-z0-9_]*\("
 # Filter-then-first: walks the whole collection to take one item.
-git diff main...HEAD | grep '^+' | grep -E '\.filter\(.*\)(\[0\]|\.at\(0\)|\.shift\(\))'
+git diff origin/<base>...HEAD | grep '^+' | grep -E '\.filter\(.*\)(\[0\]|\.at\(0\)|\.shift\(\))'
 # Three iterator levels on one line. Multi-line nesting still needs a read of each new callback.
-git diff main...HEAD | grep '^+' | grep -E "$ITER.*$ITER.*$ITER"
+git diff origin/<base>...HEAD | grep '^+' | grep -E "$ITER.*$ITER.*$ITER"
 
 # Nested ternaries: a ternary branch line indented deeper than the branch line above it,
 # or two ternaries on one line. Requiring a space after `?` skips `?.` and `??`.
-git diff main...HEAD | awk '
+git diff origin/<base>...HEAD | awk '
   /^\+/ {
     line = substr($0, 2); match(line, /^[ \t]*/); indent = RLENGTH
     isBranch = (line ~ /^[ \t]*[?:] /)
@@ -229,8 +231,8 @@ git diff main...HEAD | awk '
 
 # Comment syntax: block/JSDoc comments, and // without the trailing space.
 # Expect only eslint-disable directives and empty-catch markers to survive the filter.
-git diff main...HEAD | grep '^+' | grep '/\*' | grep -v 'eslint-disable'
-git diff main...HEAD | grep '^+' | grep '//[^ /]' | grep -v 'https\?://'
+git diff origin/<base>...HEAD | grep '^+' | grep '/\*' | grep -v 'eslint-disable'
+git diff origin/<base>...HEAD | grep '^+' | grep '//[^ /]' | grep -v 'https\?://'
 ```
 
 List the violations. Separate new-code violations (fix) from pre-existing violations in touched files (note, do not fix).
@@ -480,7 +482,7 @@ class OrderService {
 
 // Good - injectable
 class OrderService {
-  constructor(private db: Database, private clock: Clock) {}
+  constructor(private db: Database, private clock: Clock, private idGen: IdGenerator) {}
   async createOrder(items: Item[]) {
     await this.db.save({ id: this.idGen.generate(), items, createdAt: this.clock.now() });
   }
